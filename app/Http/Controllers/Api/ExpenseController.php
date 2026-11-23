@@ -177,8 +177,14 @@ class ExpenseController extends Controller implements HasMiddleware
             $subName = $subCategory ? strtolower($subCategory->name) : '';
             $isRenewal = str_contains($subName, 'qid') || str_contains($subName, 'passport') || str_contains($subName, 'pp');
 
+            $isSuperAdmin = $request->user()?->isSuperAdmin() ?? false;
+            $expenseDateRules = ['required', 'date'];
+            if (!$isSuperAdmin) {
+                $expenseDateRules[] = 'after_or_equal:today';
+            }
+
             $data = $request->validate([
-                'expense_date' => 'required|date',
+                'expense_date' => $expenseDateRules,
                 'category_id' => 'required|exists:expense_categories,id',
                 'subcategory_id' => 'required|exists:expense_categories,id',
                 'amount' => 'required|numeric',
@@ -192,6 +198,8 @@ class ExpenseController extends Controller implements HasMiddleware
                 'renewal_notes' => 'nullable|string',
                 'notes' => 'nullable|string',
                 'receipt_document' => $isEmployeeExpense ? 'required|file|mimes:jpeg,png,jpg,pdf|max:10240' : 'nullable|file|mimes:jpeg,png,jpg,pdf|max:10240',
+            ], [
+                'expense_date.after_or_equal' => 'Only Super Admin can select previous dates. You can only select today or future dates.'
             ]);
 
             if ($request->hasFile('receipt_document')) {
@@ -236,6 +244,14 @@ class ExpenseController extends Controller implements HasMiddleware
         try {
             $expense = Expense::findOrFail($id);
             
+            $isSuperAdmin = $request->user()?->isSuperAdmin() ?? false;
+            $existingDate = $expense->expense_date instanceof \DateTimeInterface 
+                ? $expense->expense_date->format('Y-m-d') 
+                : substr((string)$expense->expense_date, 0, 10);
+            if (!$isSuperAdmin && $existingDate && $existingDate < date('Y-m-d')) {
+                return response()->json(['message' => 'Only Super Admin can edit expenses from previous dates.'], 403);
+            }
+
             $category = \App\Models\ExpenseCategory::find($request->category_id ?? $expense->category_id);
             $isEmployeeExpense = $category && $category->target_type === 'Employee';
             
@@ -243,8 +259,14 @@ class ExpenseController extends Controller implements HasMiddleware
             $subName = $subCategory ? strtolower($subCategory->name) : '';
             $isRenewal = str_contains($subName, 'qid') || str_contains($subName, 'passport') || str_contains($subName, 'pp');
 
+            $isSuperAdmin = $request->user()?->isSuperAdmin() ?? false;
+            $expenseDateRules = ['sometimes', 'required', 'date'];
+            if (!$isSuperAdmin) {
+                $expenseDateRules[] = 'after_or_equal:today';
+            }
+
             $data = $request->validate([
-                'expense_date' => 'sometimes|required|date',
+                'expense_date' => $expenseDateRules,
                 'category_id' => 'sometimes|required|exists:expense_categories,id',
                 'subcategory_id' => 'sometimes|required|exists:expense_categories,id',
                 'amount' => 'sometimes|required|numeric',
@@ -258,6 +280,8 @@ class ExpenseController extends Controller implements HasMiddleware
                 'renewal_notes' => 'nullable|string',
                 'notes' => 'nullable|string',
                 'receipt_document' => ($isEmployeeExpense && !$expense->receipt_document) ? 'required|file|mimes:jpeg,png,jpg,pdf|max:10240' : 'nullable|file|mimes:jpeg,png,jpg,pdf|max:10240',
+            ], [
+                'expense_date.after_or_equal' => 'Only Super Admin can select previous dates. You can only select today or future dates.'
             ]);
 
             if ($request->hasFile('receipt_document')) {
@@ -366,6 +390,15 @@ class ExpenseController extends Controller implements HasMiddleware
     {
         try {
             $expense = Expense::findOrFail($id);
+
+            $isSuperAdmin = auth()->user()?->isSuperAdmin() ?? false;
+            $expDate = $expense->expense_date instanceof \DateTimeInterface 
+                ? $expense->expense_date->format('Y-m-d') 
+                : substr((string)$expense->expense_date, 0, 10);
+            if (!$isSuperAdmin && $expDate && $expDate < date('Y-m-d')) {
+                return response()->json(['message' => 'Only Super Admin can delete expenses from previous dates.'], 403);
+            }
+
             $expense->delete();
             return response()->json(['message' => 'Expense deleted successfully']);
         } catch (\Exception $e) {

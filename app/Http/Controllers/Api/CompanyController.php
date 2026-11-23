@@ -15,13 +15,14 @@ class CompanyController extends Controller implements HasMiddleware
     public static function middleware(): array
     {
         return [
-            new Middleware('permission:view_companies', only: ['index', 'show']),
+            new Middleware('permission:view_companies', only: ['index', 'show', 'export']),
             new Middleware('permission:company_create', only: ['store']),
             new Middleware('permission:company_edit', only: ['update']),
             new Middleware('permission:company_delete', only: ['destroy']),
         ];
     }
-    public function index(Request $request)
+
+    protected function buildFilteredQuery(Request $request)
     {
         $query = Company::query();
 
@@ -31,7 +32,8 @@ class CompanyController extends Controller implements HasMiddleware
             $query->where(function($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
                   ->orWhere('computer_card', 'like', "%{$search}%")
-                  ->orWhere('contact_person', 'like', "%{$search}%");
+                  ->orWhere('contact_person', 'like', "%{$search}%")
+                  ->orWhere('branch_number', 'like', "%{$search}%");
             });
         }
 
@@ -39,6 +41,22 @@ class CompanyController extends Controller implements HasMiddleware
         if ($request->filled('status')) {
             $query->where('is_active', $request->get('status') === 'active');
         }
+
+        // Creation Date range filters
+        if ($request->filled('from_date')) {
+            $query->whereDate('created_at', '>=', $request->get('from_date'));
+        }
+
+        if ($request->filled('to_date')) {
+            $query->whereDate('created_at', '<=', $request->get('to_date'));
+        }
+
+        return $query;
+    }
+
+    public function index(Request $request)
+    {
+        $query = $this->buildFilteredQuery($request);
 
         // Simple mode for dropdowns
         if ($request->get('mode') === 'simple') {
@@ -52,6 +70,62 @@ class CompanyController extends Controller implements HasMiddleware
 
         $perPage = $request->get('per_page', 15);
         return CompanyResource::collection($query->latest()->paginate($perPage));
+    }
+
+    public function export(Request $request)
+    {
+        $query = $this->buildFilteredQuery($request);
+        $companies = $query->withCount('staff')->latest()->get();
+
+        $filename = "Companies_Export_" . date('Y-m-d') . ".csv";
+        $headers = [
+            "Content-type" => "text/csv; charset=UTF-8",
+            "Content-Disposition" => "attachment; filename=\"$filename\"",
+            "Pragma" => "no-cache",
+            "Cache-Control" => "must-revalidate, post-check=0, pre-check=0",
+            "Expires" => "0"
+        ];
+
+        $columns = [
+            'Company Name',
+            'Branch Number',
+            'Branch Name',
+            'Computer Card',
+            'Contact Person',
+            'Phone Number',
+            'Alternative Phone Number',
+            'Registered Staff Count',
+            'Status',
+            'Created Date'
+        ];
+
+        $callback = function () use ($companies, $columns) {
+            $file = fopen('php://output', 'w');
+
+            // UTF-8 BOM for Microsoft Excel compatibility
+            fprintf($file, chr(0xEF).chr(0xBB).chr(0xBF));
+
+            fputcsv($file, $columns);
+
+            foreach ($companies as $c) {
+                fputcsv($file, [
+                    $c->name,
+                    $c->branch_number ?? '',
+                    $c->branch_name ?? '',
+                    $c->computer_card ?? '',
+                    $c->contact_person ?? '',
+                    $c->phone_number ?? '',
+                    $c->alternative_phone_number ?? '',
+                    $c->staff_count ?? 0,
+                    $c->is_active ? 'Active' : 'Inactive',
+                    $c->created_at ? $c->created_at->format('Y-m-d H:i') : ''
+                ]);
+            }
+
+            fclose($file);
+        };
+
+        return response()->stream($callback, 200, $headers);
     }
 
     public function store(Request $request)

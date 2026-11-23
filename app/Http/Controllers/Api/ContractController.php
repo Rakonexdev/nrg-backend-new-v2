@@ -325,13 +325,21 @@ class ContractController extends Controller implements HasMiddleware
     {
         $contract = Contract::findOrFail($id);
 
+        $isSuperAdmin = $request->user()?->isSuperAdmin() ?? false;
+        $adjustmentDateRules = ['required', 'date'];
+        if (!$isSuperAdmin) {
+            $adjustmentDateRules[] = 'after_or_equal:today';
+        }
+
         $data = $request->validate([
             'amount' => 'required|numeric|min:0.01',
             'paid_amount' => 'nullable|numeric|min:0',
             'reason' => 'required|string|max:255',
-            'adjustment_date' => 'required|date',
+            'adjustment_date' => $adjustmentDateRules,
             'next_payment_date' => 'nullable|date',
             'payment_method' => 'nullable|string'
+        ], [
+            'adjustment_date.after_or_equal' => 'Only Super Admin can select previous dates. You can only select today or future dates.'
         ]);
 
         $totalAmount = (float) $data['amount'];
@@ -374,12 +382,20 @@ class ContractController extends Controller implements HasMiddleware
         $contract = Contract::findOrFail($id);
         $adjustment = $contract->adjustments()->findOrFail($adjustmentId);
 
+        $isSuperAdmin = $request->user()?->isSuperAdmin() ?? false;
+        $adjustmentDateRules = ['nullable', 'date'];
+        if (!$isSuperAdmin) {
+            $adjustmentDateRules[] = 'after_or_equal:today';
+        }
+
         $data = $request->validate([
             'next_payment_date' => 'nullable|date',
             'amount'            => 'nullable|numeric|min:0.01',
             'paid_amount'       => 'nullable|numeric|min:0',
             'reason'            => 'nullable|string|max:255',
-            'adjustment_date'   => 'nullable|date',
+            'adjustment_date'   => $adjustmentDateRules,
+        ], [
+            'adjustment_date.after_or_equal' => 'Only Super Admin can select previous dates. You can only select today or future dates.'
         ]);
 
         if (array_key_exists('next_payment_date', $data)) {

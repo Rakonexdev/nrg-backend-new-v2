@@ -107,7 +107,7 @@ class DashboardController extends Controller
             })
             ->select('id', 'name', 'qid_expiry', 'passport_expiry')
             ->orderByRaw('LEAST(IFNULL(qid_expiry, "9999-12-31"), IFNULL(passport_expiry, "9999-12-31")) ASC')
-            ->take(10) // Take more then filter
+            ->take(60) // Take more then filter (increased to support 30 visible records after filtering)
             ->get()
             ->map(function ($staff) use ($now, $qidInProgressIds, $passportInProgressIds) {
                 $qidDays = $staff->qid_expiry ? $now->diffInDays($staff->qid_expiry, false) : 999;
@@ -144,7 +144,7 @@ class DashboardController extends Controller
                 ];
             })
             ->filter()
-            ->take(5)
+            ->take(30)
             ->values();
 
         $renewingContractsCount = \App\Models\Staff::where(function ($q) use ($now, $thisMonthEnd) {

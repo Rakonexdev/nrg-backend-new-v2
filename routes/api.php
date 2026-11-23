@@ -38,6 +38,7 @@ Route::middleware(['auth:sanctum', 'check_login_time'])->group(function () {
 
     // Core Entities
     Route::get('/dashboard', [\App\Http\Controllers\Api\DashboardController::class, 'index']);
+    Route::get('/companies/export', [CompanyController::class, 'export']);
     Route::apiResource('companies', CompanyController::class);
     Route::match(['PUT', 'POST'], '/companies/{id}', [CompanyController::class, 'update']);
     Route::match(['GET', 'POST', 'DELETE'], '/companies/{id}/delete', [CompanyController::class, 'destroy']);

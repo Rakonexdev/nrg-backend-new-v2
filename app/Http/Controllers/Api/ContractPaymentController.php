@@ -21,14 +21,22 @@ class ContractPaymentController extends Controller
     {
         $contract = Contract::findOrFail($contractId);
 
+        $isSuperAdmin = $request->user()?->isSuperAdmin() ?? false;
+        $paymentDateRules = ['required', 'date'];
+        if (!$isSuperAdmin) {
+            $paymentDateRules[] = 'after_or_equal:today';
+        }
+
         $data = $request->validate([
             'amount' => 'required|numeric|min:0',
-            'payment_date' => 'required|date',
+            'payment_date' => $paymentDateRules,
             'payment_method' => 'required|in:Cash,Online',
             'subcategory' => 'nullable|string|max:255',
             'next_payment_date' => 'nullable|date',
             'notes' => 'nullable|string|max:1000',
             'contract_adjustment_id' => 'nullable|exists:contract_adjustments,id'
+        ], [
+            'payment_date.after_or_equal' => 'Only Super Admin can select previous dates. You can only select today or future dates.'
         ]);
 
         $adjustmentId = $data['contract_adjustment_id'] ?? null;
@@ -133,13 +141,21 @@ class ContractPaymentController extends Controller
         $contract = Contract::findOrFail($contractId);
         $payment = ContractPayment::where('contract_id', $contract->id)->findOrFail($paymentId);
 
+        $isSuperAdmin = $request->user()?->isSuperAdmin() ?? false;
+        $paymentDateRules = ['required', 'date'];
+        if (!$isSuperAdmin) {
+            $paymentDateRules[] = 'after_or_equal:today';
+        }
+
         $data = $request->validate([
             'amount' => 'required|numeric|min:0',
-            'payment_date' => 'required|date',
+            'payment_date' => $paymentDateRules,
             'payment_method' => 'required|in:Cash,Online',
             'subcategory' => 'nullable|string|max:255',
             'next_payment_date' => 'nullable|date',
             'notes' => 'nullable|string|max:1000',
+        ], [
+            'payment_date.after_or_equal' => 'Only Super Admin can select previous dates. You can only select today or future dates.'
         ]);
 
         $adjustmentId = $payment->contract_adjustment_id;
