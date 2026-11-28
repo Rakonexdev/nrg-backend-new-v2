@@ -60,8 +60,29 @@ class StaffController extends Controller implements HasMiddleware
         }
 
         // Sorting
-        $sortColumn = $request->get('sort_by', 'created_at');
-        $sortDirection = $request->get('sort_direction', 'desc');
+        $filter = $request->get('filter');
+        $defaultSortColumn = 'created_at';
+        $defaultSortDirection = 'desc';
+
+        if (in_array($filter, ['expiring_qid', 'expired_qid'])) {
+            $defaultSortColumn = 'qid_expiry';
+            $defaultSortDirection = 'asc';
+        } elseif (in_array($filter, ['expiring_passport', 'expired_passport'])) {
+            $defaultSortColumn = 'passport_expiry';
+            $defaultSortDirection = 'asc';
+        }
+
+        $sortColumn = $request->get('sort_by');
+        $sortDirection = $request->get('sort_direction');
+
+        if (!$sortColumn || ($sortColumn === 'created_at' && in_array($filter, ['expiring_qid', 'expired_qid', 'expiring_passport', 'expired_passport']))) {
+            $sortColumn = $defaultSortColumn;
+            $sortDirection = $sortDirection ?: $defaultSortDirection;
+        } else {
+            $sortDirection = $sortDirection ?: 'desc';
+        }
+
+        $sortDirection = strtolower($sortDirection) === 'asc' ? 'asc' : 'desc';
         $allowedSortColumns = ['name', 'nationality', 'profession', 'qid_expiry', 'passport_expiry', 'joining_date', 'created_at'];
 
         if (in_array($sortColumn, $allowedSortColumns)) {
