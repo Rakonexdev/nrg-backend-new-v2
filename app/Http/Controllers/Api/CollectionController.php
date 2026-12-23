@@ -119,6 +119,10 @@ class CollectionController extends Controller
     public function updateStatus(Request $request, $id)
     {
         try {
+            if (!$request->user()?->isSuperAdmin()) {
+                return response()->json(['message' => 'Only Super Admin can update collection status.'], 403);
+            }
+
             $numericId = is_object($id) ? ($id->id ?? null) : $id;
             $status = $request->input('status') ?? $request->input('payment_status');
 

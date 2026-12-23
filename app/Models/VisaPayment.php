@@ -16,11 +16,17 @@ class VisaPayment extends Model
         'notes',
         'method',
         'user_id',
+        'handover_status',
+        'submitted_at',
+        'received_by',
+        'received_at',
     ];
 
     protected $casts = [
         'amount' => 'decimal:2',
         'payment_date' => 'date',
+        'submitted_at' => 'datetime',
+        'received_at' => 'datetime',
     ];
 
     public function visaApplication()
@@ -31,5 +37,10 @@ class VisaPayment extends Model
     public function user()
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function receiver()
+    {
+        return $this->belongsTo(User::class, 'received_by');
     }
 }

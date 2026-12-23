@@ -42,7 +42,8 @@ class DashboardController extends Controller
             ->map(function ($payment) {
                 return [
                     'id' => $payment->id,
-                    'time_ago' => $payment->created_at ? $payment->created_at->diffForHumans() : 'N/A',
+                    'time_ago' => $payment->created_at ? $payment->created_at->format('h:i A') : 'N/A',
+                    'recorded_at' => $payment->created_at ? $payment->created_at->toIso8601String() : null,
                     'date' => $payment->payment_date ? $payment->payment_date->format('d M Y') : 'N/A',
                     'collector' => $payment->creator?->name ?? 'System',
                     'company' => $payment->contract?->staff?->company?->name ?? 'N/A',

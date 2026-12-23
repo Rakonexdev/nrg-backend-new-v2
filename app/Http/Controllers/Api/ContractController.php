@@ -4,7 +4,10 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Contract;
 use App\Http\Resources\ContractResource;
+use Closure;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
@@ -184,10 +187,37 @@ class ContractController extends Controller implements HasMiddleware
         }
 
         $sortColumn = $request->get('sort_by', 'created_at');
-        $sortDirection = $request->get('sort_direction', 'desc');
+        $sortDirection = strtolower($request->get('sort_direction', 'desc')) === 'asc' ? 'asc' : 'desc';
         $allowedSortColumns = ['contract_date', 'start_date', 'end_date', 'total_income', 'paid_amount', 'pending_amount', 'payment_status', 'payment_type', 'created_at'];
 
-        if (in_array($sortColumn, $allowedSortColumns, true)) {
+        if ($sortColumn === 'next_collection_due_date') {
+            $query->where('pending_amount', '>', 0);
+            $this->applyMonthDueDateSort(
+                $query,
+                'payments',
+                'contract_payments',
+                'MAX',
+                function ($q) {
+                    $q->whereNull('contract_payments.contract_adjustment_id')
+                        ->whereNotNull('contract_payments.next_payment_date');
+                },
+                'next_collection_due_date_sort',
+                $sortDirection
+            );
+        } elseif ($sortColumn === 'next_personal_due_date') {
+            $this->applyMonthDueDateSort(
+                $query,
+                'adjustments',
+                'contract_adjustments',
+                'MIN',
+                function ($q) {
+                    $q->where('contract_adjustments.pending_amount', '>', 0)
+                        ->whereNotNull('contract_adjustments.next_payment_date');
+                },
+                'next_personal_due_date_sort',
+                $sortDirection
+            );
+        } elseif (in_array($sortColumn, $allowedSortColumns, true)) {
             $query->orderBy($sortColumn, $sortDirection);
         } else {
             $query->latest();
@@ -196,6 +226,41 @@ class ContractController extends Controller implements HasMiddleware
         $perPage = $request->get('per_page', 15);
 
         return ContractResource::collection($query->paginate($perPage));
+    }
+
+    /**
+     * Filter to contracts with an active due date and sort month-by-month across all pages.
+     */
+    private function applyMonthDueDateSort(
+        Builder $query,
+        string $relation,
+        string $relatedTable,
+        string $aggregateFunction,
+        Closure $constraint,
+        string $alias,
+        string $sortDirection
+    ): void {
+        $driver = $query->getConnection()->getDriverName();
+        $aggregateExpr = "{$aggregateFunction}({$relatedTable}.next_payment_date)";
+        $monthKeySql = $driver === 'sqlite'
+            ? "strftime('%m-%Y-%d', {$aggregateExpr})"
+            : "DATE_FORMAT({$aggregateExpr}, '%m-%Y-%d')";
+
+        $subQuery = DB::table($relatedTable)
+            ->selectRaw($monthKeySql)
+            ->whereColumn("{$relatedTable}.contract_id", 'contracts.id');
+        $constraint($subQuery);
+
+        if (is_null($query->getQuery()->columns)) {
+            $query->select('contracts.*');
+        }
+
+        $query->whereHas($relation, function ($q) use ($constraint) {
+            $constraint($q);
+        })
+            ->selectSub($subQuery, $alias)
+            ->orderBy($alias, $sortDirection)
+            ->orderBy('contracts.id', $sortDirection);
     }
 
     public function store(Request $request)

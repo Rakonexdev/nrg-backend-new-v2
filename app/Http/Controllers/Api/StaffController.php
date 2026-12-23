@@ -243,6 +243,21 @@ class StaffController extends Controller implements HasMiddleware
     {
         $staff = Staff::findOrFail($id);
 
+        $isSuperAdmin = $request->user()?->isSuperAdmin() ?? false;
+        if (!$isSuperAdmin && $request->has('qid_expiry')) {
+            $existingQidExpiry = $staff->qid_expiry instanceof \DateTimeInterface
+                ? $staff->qid_expiry->format('Y-m-d')
+                : substr((string) $staff->qid_expiry, 0, 10);
+            $requestedQidExpiry = substr((string) $request->input('qid_expiry'), 0, 10);
+
+            if ($requestedQidExpiry !== $existingQidExpiry) {
+                return response()->json([
+                    'message' => 'Only Super Admin can edit or modify the QID Expiry date.',
+                    'errors' => ['qid_expiry' => ['Only Super Admin can edit or modify the QID Expiry date.']]
+                ], 403);
+            }
+        }
+
         $validated = $request->validate([
             'name' => 'sometimes|required|string|max:255',
             'nationality' => 'sometimes|required|string|max:255',
@@ -264,6 +279,10 @@ class StaffController extends Controller implements HasMiddleware
             'delete_document_ids' => 'nullable|array',
             'delete_document_ids.*' => 'integer|exists:staff_documents,id'
         ]);
+
+        if (!$isSuperAdmin) {
+            unset($validated['qid_expiry']);
+        }
 
         $staff->update($validated);
 

@@ -55,12 +55,14 @@ Route::middleware(['auth:sanctum', 'check_login_time'])->group(function () {
     Route::match(['GET', 'POST', 'DELETE'], '/vehicles/{id}/delete', [VehicleController::class, 'destroy']);
     
     // Visa Applications
+    Route::get('/visa-applications/pending-handovers', [\App\Http\Controllers\Api\VisaApplicationController::class, 'pendingHandovers']);
     Route::post('/visa-applications/{visaApplication}/payments', function(\Illuminate\Http\Request $request, \App\Models\VisaApplication $visaApplication) {
         if (!\Illuminate\Support\Facades\Schema::hasTable('visa_payments') || !\Illuminate\Support\Facades\Schema::hasColumn('visa_applications', 'next_due_date') || !\Illuminate\Support\Facades\Schema::hasColumn('visa_payments', 'method')) {
             \Illuminate\Support\Facades\Artisan::call('migrate', ['--force' => true]);
         }
         return app(\App\Http\Controllers\Api\VisaApplicationController::class)->addPayment($request, $visaApplication);
     });
+    Route::match(['PUT', 'POST'], '/visa-applications/{visaApplication}/payments/{payment}/handover-status', [\App\Http\Controllers\Api\VisaApplicationController::class, 'updateHandoverStatus']);
     Route::match(['PUT', 'POST'], '/visa-applications/{visaApplication}/payments/{payment}', [\App\Http\Controllers\Api\VisaApplicationController::class, 'updatePayment']);
     Route::match(['GET', 'POST', 'DELETE'], '/visa-applications/{visaApplication}/payments/{payment}/delete', [\App\Http\Controllers\Api\VisaApplicationController::class, 'deletePayment']);
     Route::delete('/visa-applications/{visaApplication}/payments/{payment}', [\App\Http\Controllers\Api\VisaApplicationController::class, 'deletePayment']);
@@ -76,9 +78,11 @@ Route::middleware(['auth:sanctum', 'check_login_time'])->group(function () {
         }
         return app(\App\Http\Controllers\Api\SponsorshipChangeController::class)->index($request);
     });
+    Route::get('/sponsorship-changes/pending-handovers', [\App\Http\Controllers\Api\SponsorshipChangeController::class, 'pendingHandovers']);
     Route::apiResource('sponsorship-changes', \App\Http\Controllers\Api\SponsorshipChangeController::class)->except(['index']);
     Route::match(['GET', 'POST', 'DELETE'], '/sponsorship-changes/{id}/delete', [\App\Http\Controllers\Api\SponsorshipChangeController::class, 'destroy']);
     Route::post('/sponsorship-changes/{sponsorshipChange}/payments', [\App\Http\Controllers\Api\SponsorshipChangeController::class, 'addPayment']);
+    Route::match(['PUT', 'POST'], '/sponsorship-changes/{sponsorshipChange}/payments/{payment}/handover-status', [\App\Http\Controllers\Api\SponsorshipChangeController::class, 'updateHandoverStatus']);
     Route::match(['PUT', 'POST'], '/sponsorship-changes/{sponsorshipChange}/payments/{payment}', [\App\Http\Controllers\Api\SponsorshipChangeController::class, 'updatePayment']);
     Route::match(['GET', 'POST', 'DELETE'], '/sponsorship-changes/{sponsorshipChange}/payments/{payment}/delete', [\App\Http\Controllers\Api\SponsorshipChangeController::class, 'deletePayment']);
     Route::match(['GET', 'POST', 'DELETE'], '/sponsorship-changes/{sponsorshipChange}/payments/{payment}', [\App\Http\Controllers\Api\SponsorshipChangeController::class, 'deletePayment']);

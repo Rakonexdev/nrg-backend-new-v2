@@ -8,13 +8,49 @@ use Illuminate\Http\Request;
 
 class VisaApplicationController extends Controller
 {
+    private function visaRelations(): array
+    {
+        return ['company', 'payments.user', 'payments.receiver'];
+    }
+
+    private function ensureHandoverColumnsExist(): void
+    {
+        if (!\Illuminate\Support\Facades\Schema::hasTable('visa_payments')) {
+            \Illuminate\Support\Facades\Artisan::call('migrate', ['--force' => true]);
+        }
+
+        if (
+            !\Illuminate\Support\Facades\Schema::hasColumn('visa_payments', 'handover_status') ||
+            !\Illuminate\Support\Facades\Schema::hasColumn('visa_payments', 'submitted_at') ||
+            !\Illuminate\Support\Facades\Schema::hasColumn('visa_payments', 'received_by') ||
+            !\Illuminate\Support\Facades\Schema::hasColumn('visa_payments', 'received_at')
+        ) {
+            \Illuminate\Support\Facades\Schema::table('visa_payments', function (\Illuminate\Database\Schema\Blueprint $table) {
+                if (!\Illuminate\Support\Facades\Schema::hasColumn('visa_payments', 'handover_status')) {
+                    $table->string('handover_status', 50)->default('not_required')->after('user_id');
+                }
+                if (!\Illuminate\Support\Facades\Schema::hasColumn('visa_payments', 'submitted_at')) {
+                    $table->timestamp('submitted_at')->nullable()->after('handover_status');
+                }
+                if (!\Illuminate\Support\Facades\Schema::hasColumn('visa_payments', 'received_by')) {
+                    $table->unsignedBigInteger('received_by')->nullable()->after('submitted_at');
+                }
+                if (!\Illuminate\Support\Facades\Schema::hasColumn('visa_payments', 'received_at')) {
+                    $table->timestamp('received_at')->nullable()->after('received_by');
+                }
+            });
+        }
+    }
+
     public function index(Request $request)
     {
         if (!\Illuminate\Support\Facades\Schema::hasTable('visa_applications')) {
             \Illuminate\Support\Facades\Artisan::call('migrate', ['--force' => true]);
         }
 
-        $query = VisaApplication::with(['company', 'payments.user']);
+        $this->ensureHandoverColumnsExist();
+
+        $query = VisaApplication::with($this->visaRelations());
 
         if ($request->filled('search')) {
             $search = $request->search;
@@ -57,6 +93,12 @@ class VisaApplicationController extends Controller
 
         if ($request->filled('has_due') && $request->has_due) {
             $query->where('due_amount', '>', 0);
+        }
+
+        if ($request->filled('pending_handover') && $request->pending_handover) {
+            $query->whereHas('payments', function ($pq) {
+                $pq->whereIn('handover_status', ['pending_handover', 'submitted']);
+            });
         }
 
         $perPage = $request->input('per_page', 10);
@@ -132,13 +174,13 @@ class VisaApplicationController extends Controller
 
         return response()->json([
             'message' => 'Visa application created successfully',
-            'data' => $application->load(['company', 'payments.user'])
+            'data' => $application->load($this->visaRelations())
         ], 201);
     }
 
     public function show(VisaApplication $visaApplication)
     {
-        return response()->json($visaApplication->load(['company', 'payments.user']));
+        return response()->json($visaApplication->load($this->visaRelations()));
     }
 
     public function update(Request $request, VisaApplication $visaApplication)
@@ -178,6 +220,28 @@ class VisaApplicationController extends Controller
             'is_active' => 'boolean'
         ]);
 
+        $isSuperAdmin = $request->user()?->isSuperAdmin() ?? false;
+        if (!$isSuperAdmin) {
+            $restrictedFields = [
+                'total_amount' => 'Total Amount',
+                'total_pay' => 'Total Pay',
+            ];
+            foreach ($restrictedFields as $field => $label) {
+                if ($request->has($field)) {
+                    $requestedValue = round((float) ($request->input($field) ?? 0), 2);
+                    $existingValue = round((float) ($visaApplication->{$field} ?? 0), 2);
+                    if ($requestedValue !== $existingValue) {
+                        return response()->json([
+                            'message' => "Only Super Admin can edit {$label}.",
+                            'errors' => [$field => ["Only Super Admin can edit {$label}."]]
+                        ], 403);
+                    }
+                }
+            }
+
+            unset($validated['total_amount'], $validated['total_pay'], $validated['due_amount']);
+        }
+
         $fileFields = ['passport_photo', 'personal_photo', 'medical_appointment_page', 'visa_copy'];
         foreach ($fileFields as $field) {
             if ($request->hasFile($field)) {
@@ -189,7 +253,7 @@ class VisaApplicationController extends Controller
 
         return response()->json([
             'message' => 'Visa application updated successfully',
-            'data' => $visaApplication->load(['company', 'payments.user'])
+            'data' => $visaApplication->load($this->visaRelations())
         ]);
     }
 
@@ -242,6 +306,8 @@ class VisaApplicationController extends Controller
 
     public function addPayment(Request $request, VisaApplication $visaApplication)
     {
+        $this->ensureHandoverColumnsExist();
+
         $validated = $request->validate([
             'amount' => 'required|numeric|min:0.01',
             'payment_date' => 'required|date',
@@ -251,14 +317,24 @@ class VisaApplicationController extends Controller
         ]);
 
         $paymentDate = \Carbon\Carbon::parse($validated['payment_date'])->format('Y-m-d H:i:s');
+        $isSuperAdmin = $request->user()?->isSuperAdmin() ?? false;
+        $handoverFields = $isSuperAdmin
+            ? [
+                'handover_status' => 'not_required',
+                'received_by' => auth()->id(),
+                'received_at' => now(),
+            ]
+            : [
+                'handover_status' => 'pending_handover',
+            ];
 
-        $visaApplication->payments()->create([
+        $visaApplication->payments()->create(array_merge([
             'amount' => $validated['amount'],
             'payment_date' => $paymentDate,
             'method' => $validated['method'] ?? null,
             'notes' => $validated['notes'] ?? null,
             'user_id' => auth()->id(),
-        ]);
+        ], $handoverFields));
 
         // Update the application's totals
         $visaApplication->total_pay = $visaApplication->total_pay + $validated['amount'];
@@ -277,12 +353,79 @@ class VisaApplicationController extends Controller
 
         return response()->json([
             'message' => 'Payment added successfully',
-            'data' => $visaApplication->load(['company', 'payments.user'])
+            'data' => $visaApplication->load($this->visaRelations())
         ]);
+    }
+
+    public function updateHandoverStatus(Request $request, VisaApplication $visaApplication, \App\Models\VisaPayment $payment)
+    {
+        $this->ensureHandoverColumnsExist();
+
+        if ((int) $payment->visa_application_id !== (int) $visaApplication->id) {
+            return response()->json(['message' => 'Payment does not belong to this visa application'], 400);
+        }
+
+        $validated = $request->validate([
+            'status' => 'required|in:submitted,received',
+        ]);
+
+        $newStatus = $validated['status'];
+        $isSuperAdmin = $request->user()?->isSuperAdmin() ?? false;
+
+        if ($newStatus === 'submitted') {
+            if (!in_array($payment->handover_status, ['pending_handover', null, ''], true)) {
+                return response()->json(['message' => 'Only pending payments can be marked as handed over.'], 422);
+            }
+            $payment->handover_status = 'submitted';
+            $payment->submitted_at = now();
+        } else {
+            if (!$isSuperAdmin) {
+                return response()->json(['message' => 'Only Super Admin can confirm handover.'], 403);
+            }
+            if ($payment->handover_status !== 'submitted') {
+                return response()->json(['message' => 'Payment must be marked as handed over (Submitted) before Super Admin can confirm receipt.'], 422);
+            }
+            $payment->handover_status = $newStatus;
+            $payment->received_by = auth()->id();
+            $payment->received_at = now();
+        }
+
+        $payment->save();
+
+        return response()->json([
+            'message' => 'Handover status updated successfully',
+            'payment' => $payment->load(['user', 'receiver']),
+            'data' => $visaApplication->load($this->visaRelations()),
+        ]);
+    }
+
+    public function pendingHandovers(Request $request)
+    {
+        $this->ensureHandoverColumnsExist();
+
+        if (!$request->user()?->isSuperAdmin()) {
+            return response()->json([]);
+        }
+
+        $payments = \App\Models\VisaPayment::with(['visaApplication.company', 'user', 'receiver'])
+            ->where('handover_status', 'submitted')
+            ->latest('submitted_at')
+            ->latest('id')
+            ->get();
+
+        return response()->json($payments);
     }
 
     public function updatePayment(Request $request, VisaApplication $visaApplication, \App\Models\VisaPayment $payment)
     {
+        if (!$request->user()?->isSuperAdmin()) {
+            return response()->json(['message' => 'Only Super Admin can edit visa application payments.'], 403);
+        }
+
+        if ((int) $payment->visa_application_id !== (int) $visaApplication->id) {
+            return response()->json(['message' => 'Payment does not belong to this visa application'], 400);
+        }
+
         $validated = $request->validate([
             'amount' => 'required|numeric|min:0.01',
             'payment_date' => 'required|date',
@@ -296,14 +439,12 @@ class VisaApplicationController extends Controller
         // Revert previous payment amount from totals
         $visaApplication->total_pay = $visaApplication->total_pay - $payment->amount;
         
-        // Update payment record
+        // Update payment record while preserving the original recorder
         $payment->update([
             'amount' => $validated['amount'],
             'payment_date' => $paymentDate,
             'method' => $validated['method'] ?? null,
             'notes' => $validated['notes'] ?? null,
-            // optionally keep user_id same or update to current user
-            'user_id' => auth()->id(),
         ]);
 
         // Apply new payment amount to totals
@@ -323,22 +464,30 @@ class VisaApplicationController extends Controller
 
         return response()->json([
             'message' => 'Payment updated successfully',
-            'data' => $visaApplication->load(['company', 'payments.user'])
+            'data' => $visaApplication->load($this->visaRelations())
         ]);
     }
 
-    public function deletePayment(VisaApplication $visaApplication, \App\Models\VisaPayment $payment)
+    public function deletePayment(Request $request, VisaApplication $visaApplication, \App\Models\VisaPayment $payment)
     {
+        if (!$request->user()?->isSuperAdmin()) {
+            return response()->json(['message' => 'Only Super Admin can delete visa application payments.'], 403);
+        }
+
+        if ((int) $payment->visa_application_id !== (int) $visaApplication->id) {
+            return response()->json(['message' => 'Payment does not belong to this visa application'], 400);
+        }
+
         // Revert payment from totals
-        $visaApplication->total_pay = $visaApplication->total_pay - $payment->amount;
-        $visaApplication->due_amount = $visaApplication->total_amount - $visaApplication->total_pay;
+        $visaApplication->total_pay = max(0, $visaApplication->total_pay - $payment->amount);
+        $visaApplication->due_amount = max(0, $visaApplication->total_amount - $visaApplication->total_pay);
         $visaApplication->save();
 
         $payment->delete();
 
         return response()->json([
             'message' => 'Payment deleted successfully',
-            'data' => $visaApplication->load(['company', 'payments.user'])
+            'data' => $visaApplication->load($this->visaRelations())
         ]);
     }
 }
